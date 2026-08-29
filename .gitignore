@@ -2,3 +2,9 @@ node_modules/
 .env
 output/
 *.log
+
+# 個人メモ（メールアドレス等を含むため公開リポジトリに入れない）
+memory/
+
+# LINEトークンを平文で含むため除外
+.claude/settings.json

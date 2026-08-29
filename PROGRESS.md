@@ -44,3 +44,21 @@
   - 日別ログ編集機能（カテゴリ・時間・場所・作業内容の編集モーダル）
   - 場所1箇所の場合は時間省略可（合計時間を自動設定）
   - 休み対応（休み/有休/代休等のLINE返信でholidayとして記録、稼働日数に含めない）
+
+## 2026-08-29: パイプライン再構築（エントリポイント1本化）
+- 動機: 定期タスク実行時、`export-for-db.mjs` が生成する数万文字の .sql をAIが全文転記してSupabase MCPに渡す必要があり、コストが高く取りこぼしも発生していた
+- `src/daily.mjs` を唯一のエントリポイントに集約
+  - 抜け日補完 → スキャン → 要約 → Supabase投入 → LINE送信 → 送信結果記録 まで一括
+  - 末尾に `===RESULT===` JSON を出力。実行結果の確認はこれだけ読めばよい
+  - `--dry-run` / `--no-line` / `--no-db` / `--date YYYY-MM-DD`（保存済みJSONからの再実行）
+- `src/lib/`（paths / env / date / supabase）と `src/steps/`（各処理段）に整理
+  - 旧 `run-all.mjs` `export-for-db.mjs` `generate-summary.mjs` `scan-files.mjs` `scan-browser.mjs` は廃止
+  - `parse-time-input.mjs` は `src/lib/` へ移動
+- Supabase投入を PostgREST 直接呼び出しに変更（service_role キーを `.env` に追加）
+  - SQLファイルの手動転記を廃止。`activity_scans.gaps` も投入するよう修正（従来は未使用だった）
+  - 再実行安全: 明細は scan_id 単位で入れ直し、`review_status` とLINE送信記録は保持
+- LINE本文を `summarize.mjs` の確定出力に固定（呼び出し側で組み直さない）
+  - 同一カテゴリを1行にまとめる処理を追加（調査・リサーチが5行並ぶのを解消）
+- ブラウザ履歴の認証URLはクエリを落として保存（OAuthトークン・認可コードの保存を回避）
+- `output/` を年月フォルダに整理（172ファイル移動）、旧 .sql は `output/_archive-sql/` へ退避
+- 定期タスク `daily-activity-log` のSKILL.mdを手順1本＋結果の読み方に簡素化
