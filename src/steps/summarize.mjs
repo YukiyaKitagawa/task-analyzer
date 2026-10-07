@@ -196,8 +196,33 @@ function inferBrowserActivities(byTag) {
 
 // ---------- 空白時間・時間帯 ----------
 
-function detectGaps(files, browserEntries, startHour, endHour) {
+/** [a,b) から停止区間 offs を引いた残りの区間 */
+function subtractIntervals(a, b, offs) {
+  let parts = [[a, b]];
+  for (const [offFrom, offTo] of offs) {
+    parts = parts.flatMap(([s, e]) =>
+      offTo <= s || offFrom >= e
+        ? [[s, e]]
+        : [[s, Math.min(e, offFrom)], [Math.max(s, offTo), e]].filter(([x, y]) => y > x)
+    );
+  }
+  return parts;
+}
+
+/** 停止区間(ms)を、その日の 00:00 からの分に変換 */
+function powerOffMinutes(powerData, dateStr) {
+  if (!powerData?.offIntervals?.length) return [];
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dayStart = new Date(y, m - 1, d).getTime();
+  return powerData.offIntervals.map((i) => [(i.fromMs - dayStart) / 60000, (i.toMs - dayStart) / 60000]);
+}
+
+function detectGaps(files, browserEntries, startHour, endHour, recentEntries = [], offMinutes = []) {
   const timestamps = [];
+  for (const r of recentEntries) {
+    const m = r.openedAt.match(/(\d+):(\d+):(\d+)/);
+    if (m) timestamps.push(parseInt(m[1]) * 60 + parseInt(m[2]));
+  }
   for (const f of files) {
     const m = f.modified.match(/(\d+):(\d+):(\d+)/);
     if (m) timestamps.push(parseInt(m[1]) * 60 + parseInt(m[2]));
@@ -213,15 +238,22 @@ function detectGaps(files, browserEntries, startHour, endHour) {
   const gaps = [];
   const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 
+  // 操作のない区間から、PCが止まっていた時間（スリープ等）を除いた残りが2時間以上なら空白とみなす
+  const addGaps = (a, b) => {
+    for (const [s, e] of subtractIntervals(a, b, offMinutes)) {
+      const from = Math.round(s);
+      const to = Math.round(e);
+      if (to - from >= 120) gaps.push({ from: hhmm(from), to: hhmm(to), durationMin: to - from });
+    }
+  };
+
   let prev = startMin;
   for (const t of timestamps) {
     if (t < startMin || t > endMin) continue;
-    if (t - prev >= 120) gaps.push({ from: hhmm(prev), to: hhmm(t), durationMin: t - prev });
+    addGaps(prev, t);
     prev = t;
   }
-  if (endMin - prev >= 120) {
-    gaps.push({ from: hhmm(prev), to: hhmm(endMin), durationMin: endMin - prev });
-  }
+  addGaps(prev, endMin);
   return gaps;
 }
 
@@ -319,11 +351,11 @@ function buildLineText({ dateStr, activities, gaps, fileCount, browserCount, mis
  * @param {{dateStr: string, fileData: object, browserData: object, missingDays?: string[]}} opts
  * @returns {{markdown: string, lineText: string, activities: Array, gaps: Array}}
  */
-export function summarize({ dateStr, fileData, browserData, missingDays = [] }) {
+export function summarize({ dateStr, fileData, browserData, recentData, powerData, missingDays = [] }) {
   const fileActivities = inferFileActivities(fileData.byCategory);
   const browserActivities = inferBrowserActivities(browserData.byTag);
   const activities = [...fileActivities, ...browserActivities];
-  const gaps = detectGaps(fileData.files, browserData.entries, 8, 17);
+  const gaps = detectGaps(fileData.files, browserData.entries, 8, 17, recentData?.entries ?? [], powerOffMinutes(powerData, dateStr));
   const timeBlocks = groupByTimeBlock(fileData.files, browserData.entries);
 
   const md = [];
@@ -357,6 +389,15 @@ export function summarize({ dateStr, fileData, browserData, missingDays = [] }) 
     md.push(`| ${block} | ${d.files}件 | ${d.web}件 | ${d.files + d.web === 0 ? "⚠ 操作なし" : "✓"} |`);
   }
   md.push("");
+
+  if (powerData?.offIntervals?.length) {
+    md.push(`## PC停止中（スリープ・シャットダウン）\n`);
+    const hm = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+    for (const i of powerData.offIntervals) {
+      md.push(`- ${hm(i.fromMs)} 〜 ${hm(i.toMs)}（${i.kind === "shutdown" ? "シャットダウン" : "スリープ"}）`);
+    }
+    md.push("");
+  }
 
   if (gaps.length > 0) {
     md.push(`## ⚠ 空白時間（2時間以上の操作なし）\n`);

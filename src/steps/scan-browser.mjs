@@ -65,7 +65,7 @@ export function sanitizeUrl(url) {
   }
 }
 
-function readHistory(browser, since, warnings) {
+function readHistory(browser, since, until, warnings) {
   if (!fs.existsSync(browser.dbPath)) return [];
 
   // ブラウザがDBをロック中の場合があるので、一時コピーして読む
@@ -80,15 +80,18 @@ function readHistory(browser, since, warnings) {
   const results = [];
   try {
     const db = new Database(tmpPath, { readonly: true, fileMustExist: true });
-    const sinceChromium = (BigInt(since.getTime()) * 1000n + CHROMIUM_EPOCH_OFFSET).toString();
+    const toChromium = (ms) => (BigInt(ms) * 1000n + CHROMIUM_EPOCH_OFFSET).toString();
+    const untilMs = until ? until.getTime() : Date.now() + 86_400_000;
+    // urls.last_visit_time だと後日再訪したURLが過去日から消えるので、訪問ごとの visits を使う
     const rows = db
       .prepare(
-        `SELECT url, title, visit_count, last_visit_time
-         FROM urls
-         WHERE last_visit_time > ?
+        `SELECT u.url AS url, u.title AS title, COUNT(*) AS visit_count, MAX(v.visit_time) AS last_visit_time
+         FROM visits v JOIN urls u ON u.id = v.url
+         WHERE v.visit_time >= ? AND v.visit_time < ?
+         GROUP BY u.id
          ORDER BY last_visit_time DESC`
       )
-      .all(sinceChromium);
+      .all(toChromium(since.getTime()), toChromium(untilMs));
 
     for (const row of rows) {
       const visited = chromiumTimeToDate(row.last_visit_time);
@@ -111,16 +114,16 @@ function readHistory(browser, since, warnings) {
 }
 
 /**
- * @param {{ dateStr: string, since: Date }} opts
+ * @param {{ dateStr: string, since: Date, until?: Date }} opts
  * @returns {{entries: Array, byTag: Object, total: number, perBrowser: Object, warnings: string[]}}
  */
-export function scanBrowser({ dateStr, since }) {
+export function scanBrowser({ dateStr, since, until }) {
   const warnings = [];
   const perBrowser = {};
   const all = [];
 
   for (const browser of BROWSERS) {
-    const entries = readHistory(browser, since, warnings);
+    const entries = readHistory(browser, since, until, warnings);
     perBrowser[browser.name] = entries.length;
     all.push(...entries);
   }

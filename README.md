@@ -10,14 +10,37 @@
 node src/daily.mjs
 ```
 
-これだけで「抜け日の補完 → スキャン → 要約 → Supabase投入 → LINE送信 → 送信結果の記録」まで完了する。
+これだけで「抜け日の後追い → スキャン → 要約 → Supabase投入 → LINE送信 → 送信結果の記録」まで完了する。
 
 | コマンド | 用途 |
 |---|---|
-| `node src/daily.mjs` | 通常実行（定期タスクが呼ぶのはこれ） |
-| `node src/daily.mjs --dry-run` | DB投入もLINE送信もせず、送信本文だけ確認する |
+| `node src/daily.mjs` | 通常実行（Claude ルーチンが16:30に呼ぶ） |
+| `node src/daily.mjs --if-missing` | チェック実行（Windowsタスクが17:00に呼ぶ）。本日分が送信済みなら何もしない。16:30前は後追いのみ |
+| `node src/daily.mjs --dry-run` | DB投入もLINE送信もせず、送信本文と後追い対象だけ確認する |
 | `node src/daily.mjs --no-line` | DBには入れるがLINEは送らない |
-| `node src/daily.mjs --date 2026-08-27` | 保存済みJSONから過去日をやり直す（再スキャンはしない） |
+| `node src/daily.mjs --no-backfill` | 抜け日の自動後追いをしない |
+| `node src/daily.mjs --date 2026-10-03` | 過去日をやり直す。保存済みJSONがあれば再生、なければその日の範囲で再スキャン |
+| `node src/daily.mjs --date 2026-10-03 --rescan` | 保存済みJSONがあっても再スキャンする |
+
+### 抜け日の後追い
+
+通常実行のたびに、DBでプレースホルダー（「PC未稼働のため自動収集なし」）のままの平日を検出し、その日を再スキャンして上書きする（最大14日分、過去日のLINEは送らない）。金曜に記録し忘れても、次の実行で自動的に埋まる。
+
+| ソース | 過去日の精度 | 備考 |
+|---|---|---|
+| ブラウザ履歴 | 高 | 訪問ごとの記録から集計。保持は約90日 |
+| 電源ログ | 高 | スリープ・シャットダウン区間。約3か月遡れる（上限20MBで上書き） |
+| 最近使った項目 | 中 | 同じファイルは最後に開いた1回分のみ残る |
+| ファイル更新 | 中 | 後日再編集したファイルは過去日から消える |
+
+### スケジュール
+
+| 実行元 | 時刻 | コマンド |
+|---|---|---|
+| Claude ルーチン `daily-activity-log` | 平日 16:30 | `node src/daily.mjs` |
+| Windows タスク `TaskAnalyzer-Daily` | 平日 17:00 | `node src/daily.mjs --if-missing`（ログは `output/run.log`） |
+
+ルーチンが許可待ちで止まっても、17:00 のチェックが未送信を検出して本実行する。Windows タスクの削除は `Unregister-ScheduledTask TaskAnalyzer-Daily`。
 
 実行すると標準出力の末尾に `===RESULT===` ブロックが出る。**結果確認はこのJSONだけ読めばよい。**
 
@@ -26,6 +49,9 @@ node src/daily.mjs
   "date": "2026-08-28",
   "files": 20,
   "browser": 59,
+  "recent": 13,
+  "powerOff": 2,
+  "backfilled": [],
   "db": "saved (files=20, browser=59)",
   "line": "sent",
   "gaps": ["08:07〜11:38"],
@@ -68,6 +94,8 @@ src/
     ├── check-missing-days.mjs   # 実行されなかった平日を検出して補完
     ├── scan-files.mjs           # OneDriveの更新ファイル収集
     ├── scan-browser.mjs         # Chrome/Edge/Brave 履歴収集
+    ├── scan-recent.mjs          # Windows「最近使った項目」（開いたファイル）
+    ├── scan-power.mjs           # スリープ・シャットダウン区間（空白判定から除外）
     ├── summarize.mjs            # 活動推定・要約Markdown・LINE本文の確定
     ├── save-to-db.mjs           # Supabaseへ直接投入
     └── notify-line.mjs          # LINE Messaging API 送信
@@ -76,6 +104,8 @@ output/
 ├── 2026-08/                     # 年月ごと
 │   ├── files-2026-08-28.json
 │   ├── browser-2026-08-28.json
+│   ├── recent-2026-08-28.json
+│   ├── power-2026-08-28.json
 │   └── summary-2026-08-28.md
 └── _archive-sql/                # 旧方式で生成していたSQL（参照用）
 ```
@@ -108,3 +138,5 @@ output/
 2. Supabase への投入は Node から直接行うため、SQL の手動転記は不要。
 3. `.env` に `SUPABASE_SERVICE_ROLE_KEY` を入れると DB 投入まで自動になる。未設定でも収集・要約は動く。
 4. 失敗しても `output/` にデータが残り、`--date YYYY-MM-DD` でやり直せる。
+5. 記録し忘れた平日は、次の実行で自動的に後追いされる。電源ログにより、PCが止まっていた時間は「空白」と誤判定されない。
+6. 16:30 のルーチンが止まっても、17:00 の Windows タスクが未送信を検出して本実行する。

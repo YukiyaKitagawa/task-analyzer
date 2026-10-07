@@ -15,7 +15,7 @@ node src/daily.mjs
 - LINE通知: Messaging API へ fetch で直接POST（MCP不使用）
 - Supabase投入: PostgREST へ fetch で直接POST（service_role キー使用、MCP不使用）
 - ブラウザ履歴: Chrome/Edge/Brave の SQLite DB を一時コピーして読み取り
-- スケジュール: Claude Code scheduled tasks
+- スケジュール: Claude Code scheduled tasks（16:30 本実行）＋ Windows タスクスケジューラ（17:00 `--if-missing` チェック）
 
 ## ファイル構成
 ```
@@ -48,4 +48,9 @@ TaskAnalyzer/
   - **SQLの手動転記を廃止。** 旧 `export-for-db.mjs` は数万文字の .sql を書き出すだけで、投入は人（またはAI）が全文を転記していた。転記コストが高く、長いURLの取りこぼしも発生していたため、Node から Supabase に直接書き込む方式に変更。
   - **LINE本文を `summarize.mjs` の完成品に固定。** 以前は要約Markdown内の「案」を呼び出し側が組み直しており、日によって書式が揺れていた。
   - **認証URLはクエリを落として保存。** ブラウザ履歴にOAuthのトークン・認可コードが含まれるため、オリジン＋パスのみ保存する。
+- 2026-10-07: 活動取得を強化（設計は `docs/activity-capture-plan.md`）。
+  - **電源ログで空白を判定。** 操作がない時間のうち、スリープ・シャットダウン中は空白としない（`scan-power.mjs`）。
+  - **最近使った項目を追加**（`scan-recent.mjs`）。ウィンドウタイトルは保存しない方針（ロガー導入時はアプリ名＋キーワードのみ、ログ保存先は OneDrive 外）。
+  - **日単位スキャンと自動後追い。** 各スキャンに終了時刻を追加し、DBでプレースホルダーのままの平日を再スキャンして埋める。過去日のLINEは送らない。
+  - **二重化。** Claude ルーチンを 16:30 に、Windows タスク `TaskAnalyzer-Daily` を 17:00 に設定。後者は送信済みなら何もしない。許可待ちで止まる問題への対策。
   - **再実行安全性。** 同じ日を何度実行しても明細は入れ直され、`review_status` とLINE送信記録は保持される。

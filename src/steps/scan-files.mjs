@@ -41,7 +41,7 @@ function categorize(ext) {
   return EXT_CATEGORY[ext.toLowerCase()] || "その他";
 }
 
-async function walk(dir, sinceMs, results) {
+async function walk(dir, sinceMs, untilMs, results) {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
@@ -53,7 +53,7 @@ async function walk(dir, sinceMs, results) {
     const full = path.join(dir, entry.name);
 
     if (entry.isDirectory()) {
-      await walk(full, sinceMs, results);
+      await walk(full, sinceMs, untilMs, results);
       continue;
     }
 
@@ -62,7 +62,7 @@ async function walk(dir, sinceMs, results) {
 
     try {
       const stat = await fs.stat(full);
-      if (stat.mtimeMs < sinceMs) continue;
+      if (stat.mtimeMs < sinceMs || stat.mtimeMs >= untilMs) continue;
       results.push({
         name: entry.name,
         path: full,
@@ -79,12 +79,12 @@ async function walk(dir, sinceMs, results) {
 }
 
 /**
- * @param {{ dateStr: string, since: Date }} opts
+ * @param {{ dateStr: string, since: Date, until?: Date }} opts until 省略時は上限なし
  * @returns {Promise<{files: Array, byCategory: Object, scanRoot: string, since: string}>}
  */
-export async function scanFiles({ dateStr, since }) {
+export async function scanFiles({ dateStr, since, until }) {
   const files = [];
-  await walk(SCAN_ROOT, since.getTime(), files);
+  await walk(SCAN_ROOT, since.getTime(), until ? until.getTime() : Infinity, files);
   files.sort(
     (a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)
   );

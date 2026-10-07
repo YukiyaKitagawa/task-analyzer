@@ -20,6 +20,13 @@ export function scanStartOf(dateStr) {
   return d;
 }
 
+/** その日の終わり＝翌日 00:00（この時刻は含まない） */
+export function scanEndOf(dateStr) {
+  const d = fromDateStr(dateStr);
+  d.setDate(d.getDate() + 1);
+  return d;
+}
+
 /** 土日なら false */
 export function isWeekday(dateStr) {
   const day = fromDateStr(dateStr).getDay();
