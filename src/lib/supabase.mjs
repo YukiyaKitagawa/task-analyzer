@@ -7,6 +7,7 @@
  *   SUPABASE_SERVICE_ROLE_KEY=eyJ...
  */
 import { getEnv } from "./env.mjs";
+import { describeFetchError } from "./fetch-error.mjs";
 
 const CHUNK_SIZE = 200;
 
@@ -38,6 +39,8 @@ async function request(method, pathAndQuery, { body, prefer } = {}) {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch((e) => {
+    throw new Error(describeFetchError(e), { cause: e });
   });
 
   const text = await res.text();

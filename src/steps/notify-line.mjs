@@ -2,6 +2,7 @@
  * LINE Messaging API へのテキスト送信（MCP不使用・組み込みfetchのみ）。
  */
 import { getEnv } from "../lib/env.mjs";
+import { describeFetchError } from "../lib/fetch-error.mjs";
 
 const PUSH_ENDPOINT = "https://api.line.me/v2/bot/message/push";
 
@@ -34,6 +35,6 @@ export async function pushText(text) {
     const json = await res.json().catch(() => ({}));
     return { ok: true, messageId: json?.sentMessages?.[0]?.id ?? null, error: null };
   } catch (e) {
-    return { ok: false, messageId: null, error: e.message };
+    return { ok: false, messageId: null, error: describeFetchError(e) };
   }
 }
