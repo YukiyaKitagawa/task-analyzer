@@ -14,8 +14,9 @@ node src/daily.mjs
 
 | コマンド | 用途 |
 |---|---|
-| `node src/daily.mjs` | 通常実行（Claude ルーチンが16:30に呼ぶ） |
+| `node src/daily.mjs` | 通常実行（Claude ルーチンが16:30に呼ぶ）。16:30前は後追いのみ（前日分の朝の遅延起動で当日分を送らないため） |
 | `node src/daily.mjs --if-missing` | チェック実行（Windowsタスクが17:00に呼ぶ）。本日分が送信済みなら何もしない。16:30前は後追いのみ |
+| `node src/daily.mjs --force-line` | 本日分が送信済みでも、16:30前でもLINEを送る（オプションなしの通常実行は、送信済みならデータ更新のみでLINEは送らない） |
 | `node src/daily.mjs --dry-run` | DB投入もLINE送信もせず、送信本文と後追い対象だけ確認する |
 | `node src/daily.mjs --no-line` | DBには入れるがLINEは送らない |
 | `node src/daily.mjs --no-backfill` | 抜け日の自動後追いをしない |

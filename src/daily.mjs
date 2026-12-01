@@ -3,11 +3,13 @@
  * daily.mjs — 日次活動ログの唯一のエントリポイント
  *
  *   node src/daily.mjs                     通常実行（抜け日の後追い→スキャン→要約→DB投入→LINE送信）
+ *                                          16:30前の実行（前日分の遅延起動など）は後追いのみで、本日分とLINEは飛ばす
  *   node src/daily.mjs --dry-run           DB投入とLINE送信をせず、本文だけ確認する
  *   node src/daily.mjs --no-line           LINE送信だけ止める（DBには入れる）
  *   node src/daily.mjs --no-backfill       抜け日の自動後追いをしない
  *   node src/daily.mjs --if-missing        チェック実行。本日分が送信済みなら何もしない（Windowsタスク用）。
  *                                          16:30前の実行（スリープ復帰後の遅延起動など）は後追いのみで、本日分とLINEは飛ばす
+ *   node src/daily.mjs --force-line        本日分が送信済みでもLINEを送り直す（通常は送信済みなら送らない）
  *   node src/daily.mjs --date 2026-08-27   過去日をやり直す（保存済みJSONがあれば再生、なければ再スキャン）
  *   node src/daily.mjs --date 2026-08-27 --rescan   保存済みJSONがあっても再スキャンする
  *
@@ -38,7 +40,7 @@ const MAX_BACKFILL_DAYS = 14;
 function parseArgs(argv) {
   const opts = {
     date: toDateStr(), dryRun: false, line: true, db: true, replay: false, rescan: false, backfill: true,
-    ifMissing: false,
+    ifMissing: false, forceLine: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -48,6 +50,7 @@ function parseArgs(argv) {
     else if (a === "--no-backfill") opts.backfill = false;
     else if (a === "--rescan") opts.rescan = true;
     else if (a === "--if-missing") opts.ifMissing = true;
+    else if (a === "--force-line") opts.forceLine = true;
     else if (a === "--date") {
       const v = argv[++i];
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v || "")) throw new Error("--date は YYYY-MM-DD 形式で指定してください");
@@ -223,14 +226,19 @@ async function main() {
     }
   }
 
-  // チェック実行: 本日分が送信済みなら何もしない。16:30前は本日分を作らない（作業途中の報告を防ぐ）
+  // 16:30前は本日分を作らない（作業途中の報告を防ぐ）。
+  // 前日に動けなかったClaudeルーチンが翌朝に後から起動し、朝の内容で当日分のLINEを送ってしまったため、
+  // チェック実行だけでなく通常実行にも適用する（2026-12-02）。手動で送りたいときは --force-line。
+  const now = new Date();
+  const beforeCutoff = now.getHours() * 60 + now.getMinutes() < 16 * 60 + 30;
+  if (!opts.replay && beforeCutoff && (opts.ifMissing || (opts.line && !opts.forceLine))) {
+    result.mode = "early";
+    log("▶ 16:30前のため後追いのみ。本日分とLINEは飛ばします（送る場合は --force-line）");
+    return finish(result);
+  }
+
+  // チェック実行: 本日分が送信済みなら何もしない
   if (opts.ifMissing && !opts.replay) {
-    const now = new Date();
-    if (now.getHours() * 60 + now.getMinutes() < 16 * 60 + 30) {
-      result.mode = "check-early";
-      log("▶ チェック実行: 16:30前のため後追いのみ。本日分とLINEは飛ばします");
-      return finish(result);
-    }
     if (supabase.isConfigured()) {
       try {
         const rows = await supabase.select("activity_scans", `select=line_status&scan_date=eq.${date}`);
@@ -263,7 +271,22 @@ async function main() {
   result.db = day.dbStatus;
 
   // 5. LINE送信（後追い分は送らない）
-  if (!opts.line) {
+  // 本日分が送信済みなら送らない。Claudeルーチンが遅れて17:00のWindowsタスクと重なると二重送信になるため（2026-11-13）。
+  // 送信直前に確認するので、データの入れ直し（DB更新）は行われる。
+  let alreadySent = false;
+  if (opts.line && !opts.replay && !opts.forceLine && supabase.isConfigured()) {
+    try {
+      const rows = await supabase.select("activity_scans", `select=line_status&scan_date=eq.${date}`);
+      alreadySent = rows?.[0]?.line_status === "sent";
+    } catch (e) {
+      result.warnings.push(`送信済み確認に失敗（送信に進む）: ${e.message}`);
+    }
+  }
+
+  if (alreadySent) {
+    result.line = "already_sent";
+    log("▶ LINE送信: 本日分は送信済みのため送りません（再送する場合は --force-line）");
+  } else if (!opts.line) {
     log("▶ LINE送信: スキップ");
     log("\n--- 送信予定の本文 ---\n" + day.lineText);
   } else {
